@@ -1,6 +1,6 @@
 import { ACTION_COLORS } from './src/theme/actionColors';
 import { BackdropBlurTargetProvider } from './src/components/common/BackdropBlurTarget';
-import { TransactionSwipeRow } from './src/components/transactions/TransactionSwipeRow';
+import { TransactionSwipeGroup, TransactionSwipeRow } from './src/components/transactions/TransactionSwipeRow';
 import { ItemActionReveal } from './src/components/common/ItemActionReveal';
 import { SettingsAvatarTransitionProvider } from './src/components/common/SettingsAvatarTransition';
 import { MainTabsContext } from './src/navigation/MainTabsContext';
@@ -33,6 +33,9 @@ import { TrashBinTrashIcon } from '@solar-icons/react-native/bold/trash-bin-tras
 import { UsersGroupTwoRoundedIcon } from '@solar-icons/react-native/bold/users-group-two-rounded';
 import { Pen2Icon } from '@solar-icons/react-native/bold/pen-2';
 import { InfoCircleIcon } from '@solar-icons/react-native/linear/info-circle';
+import { PieChart2Icon } from '@solar-icons/react-native/bold/pie-chart-2';
+import { GraphUpIcon } from '@solar-icons/react-native/bold/graph-up';
+import { ClockCircleIcon } from '@solar-icons/react-native/bold/clock-circle';
 
 // Providers & Context
 import { LiquidGlassProvider, useLiquidGlass } from './src/theme/LiquidGlassContext';
@@ -53,6 +56,7 @@ import { QuickSendTray } from './src/components/home/QuickSendTray';
 import { RecentTransactions } from './src/components/home/RecentTransactions';
 import { DonutPieChart } from './src/components/charts/DonutPieChart';
 import { SplineChart } from './src/components/charts/SplineChart';
+import { AnalyticsTimeline } from './src/components/charts/AnalyticsTimeline';
 import { AnalyticsInfoModal } from './src/components/charts/AnalyticsInfoModal';
 import { TripCard } from './src/components/trips/TripCard';
 import { TripDetailView } from './src/components/trips/TripDetailView';
@@ -82,9 +86,16 @@ import { JellyRadio } from './src/components/common/JellyRadio';
 import { CloudStatus } from './src/components/common/CloudStatus';
 import { TransactionActionsProvider, useTransactionActions } from './src/components/transactions/TransactionActions';
 import { ExpenseCategory, Friend, Transaction } from './src/types';
+import { groupTransactionsByDate } from './src/utils/transactionTimeline';
 import { COMPACT_ICON_BUTTON_STYLE, COMPACT_BUTTON_HIT_SLOP } from './src/constants/buttonSizes';
 
 type ExpenseFilter = 'All' | 'Expenses' | 'Splits' | 'Income';
+type AnalyticsSection = 'categories' | 'cashflow' | 'timeline';
+const ANALYTICS_SECTION_TITLES = {
+  categories: 'Category Breakdown',
+  cashflow: 'Cash Flow',
+  timeline: 'Timeline',
+};
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -183,6 +194,7 @@ function MainAppContent({
   const [showSettle, setShowSettle] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAnalyticsInfo, setShowAnalyticsInfo] = useState(false);
+  const [analyticsSection, setAnalyticsSection] = useState<AnalyticsSection>('categories');
   const [selectedFriendForSettle, setSelectedFriendForSettle] = useState<Friend | null>(null);
   const [editingFriend, setEditingFriend] = useState<Friend | null>(null);
   const expenseEditorMounted = showAddExpense || retainExpenseEditor;
@@ -430,6 +442,7 @@ function MainAppContent({
       if (expenseFilter === 'Income') return tx.type === 'income' || tx.type === 'settlement';
       return true;
     });
+    const transactionDays = groupTransactionsByDate(filteredTransactions);
 
     return (
       <ScrollView
@@ -614,74 +627,80 @@ function MainAppContent({
                     </Text>
                   </View>
 
-                  {filteredTransactions.map((tx, idx, visibleList) => {
-                    const isPositive = tx.amount > 0;
-                    const showDivider = idx < visibleList.length - 1;
-                    return (
-                      <React.Fragment key={tx.id}>
-                        <TransactionSwipeRow transaction={tx}><AnimatedPressable
-                          scaleTo={0.985}
-                          onPress={() => transactionActions.open(tx)}
-                          contentStyle={styles.groupedRow}
-                        >
-                          <View style={styles.tripExpenseRow}>
-                            <View style={styles.tripExpenseLeft}>
-                              <View
-                                style={[
-                                  styles.tripExpenseIconWrap,
-                                  { backgroundColor: isDark ? '#1B1B20' : '#F3F4F6' },
-                                ]}
-                              >
-                                {getLedgerIcon(tx, isDark, categories)}
-                              </View>
-                              <View style={styles.ledgerInfoCol}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[styles.tripExpenseTitle, { color: textColor }]}
-                                >
-                                  {tx.title}
-                                </Text>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[styles.tripExpenseSub, { color: mutedText }]}
-                                >
-                                  {[tx.category, tx.subtitle || tx.date, tx.location]
-                                    .filter(Boolean)
-                                    .join(' • ')}
-                                </Text>
-                              </View>
-                            </View>
+                  {transactionDays.map((day, dayIndex) => (
+                    <TransactionSwipeGroup key={day.date}>
+                      <Text
+                        accessibilityRole="header"
+                        style={[
+                          styles.ledgerDateHeading,
+                          dayIndex > 0 && styles.ledgerDateHeadingSpaced,
+                          { color: mutedText },
+                        ]}
+                      >
+                        {day.title}
+                      </Text>
+                      {day.transactions.map((tx, idx, visibleList) => {
+                        const isPositive = tx.amount > 0;
+                        const showDivider = idx < visibleList.length - 1;
+                        return (
+                          <React.Fragment key={tx.id}>
+                            <TransactionSwipeRow transaction={tx} divider={showDivider} nextTransactionId={visibleList[idx + 1]?.id} dividerInset={48} dividerColor={dividerColor}><AnimatedPressable
+                              scaleTo={0.985}
+                              onPress={() => transactionActions.open(tx)}
+                              contentStyle={styles.groupedRow}
+                            >
+                              <View style={styles.tripExpenseRow}>
+                                <View style={styles.tripExpenseLeft}>
+                                  <View
+                                    style={[
+                                      styles.tripExpenseIconWrap,
+                                      { backgroundColor: isDark ? '#1B1B20' : '#F3F4F6' },
+                                    ]}
+                                  >
+                                    {getLedgerIcon(tx, isDark, categories)}
+                                  </View>
+                                  <View style={styles.ledgerInfoCol}>
+                                    <Text
+                                      numberOfLines={1}
+                                      style={[styles.tripExpenseTitle, { color: textColor }]}
+                                    >
+                                      {tx.title}
+                                    </Text>
+                                    <Text
+                                      numberOfLines={1}
+                                      style={[styles.tripExpenseSub, { color: mutedText }]}
+                                    >
+                                      {[tx.category, tx.subtitle || tx.date, tx.location]
+                                        .filter(Boolean)
+                                        .join(' • ')}
+                                    </Text>
+                                  </View>
+                                </View>
 
-                            <View style={styles.ledgerRightCol}>
-                              <Text
-                                style={[
-                                  styles.tripExpenseAmount,
-                                  { color: isPositive ? '#10B981' : textColor },
-                                ]}
-                              >
-                                {isPositive ? '+' : '-'}
-                                {formatAmount(Math.abs(tx.amount))}
-                              </Text>
-                              {tx.splits.length > 0 && (
-                                <Text style={[styles.tripExpenseSplits, { color: mutedText }]}>
-                                  {tx.splits.length} split
-                                </Text>
-                              )}
-                            </View>
-                          </View>
-                        </AnimatedPressable></TransactionSwipeRow>
+                                <View style={styles.ledgerRightCol}>
+                                  <Text
+                                    style={[
+                                      styles.tripExpenseAmount,
+                                      { color: isPositive ? '#10B981' : textColor },
+                                    ]}
+                                  >
+                                    {isPositive ? '+' : '-'}
+                                    {formatAmount(Math.abs(tx.amount))}
+                                  </Text>
+                                  {tx.splits.length > 0 && (
+                                    <Text style={[styles.tripExpenseSplits, { color: mutedText }]}>
+                                      {tx.splits.length} split
+                                    </Text>
+                                  )}
+                                </View>
+                              </View>
+                            </AnimatedPressable></TransactionSwipeRow>
 
-                        {showDivider && (
-                          <View
-                            style={[
-                              styles.rowDivider,
-                              { marginLeft: 48, backgroundColor: dividerColor },
-                            ]}
-                          />
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
+                          </React.Fragment>
+                        );
+                      })}
+                    </TransactionSwipeGroup>
+                  ))}
                 </GlassCard>
               )}
             </View>
@@ -944,11 +963,11 @@ function MainAppContent({
                 </View>
 
                 <GlassCard borderRadius={24} style={styles.groupedCard}>
-                  {tripTransactions.slice(0, 4).map((tx, idx, visibleTrips) => {
+                  <TransactionSwipeGroup>{tripTransactions.slice(0, 4).map((tx, idx, visibleTrips) => {
                     const showDivider = idx < visibleTrips.length - 1;
                     return (
                       <React.Fragment key={tx.id}>
-                        <TransactionSwipeRow transaction={tx}><AnimatedPressable
+                        <TransactionSwipeRow transaction={tx} divider={showDivider} nextTransactionId={visibleTrips[idx + 1]?.id} dividerInset={48} dividerColor={dividerColor}><AnimatedPressable
                           scaleTo={0.985}
                           onPress={() => transactionActions.open(tx)}
                           contentStyle={styles.groupedRow}
@@ -991,17 +1010,9 @@ function MainAppContent({
                           </View>
                         </AnimatedPressable></TransactionSwipeRow>
 
-                        {showDivider && (
-                          <View
-                            style={[
-                              styles.rowDivider,
-                              { marginLeft: 48, backgroundColor: dividerColor },
-                            ]}
-                          />
-                        )}
                       </React.Fragment>
                     );
-                  })}
+                  })}</TransactionSwipeGroup>
                 </GlassCard>
               </View>
             )}
@@ -1030,9 +1041,29 @@ function MainAppContent({
         />
 
         <View style={styles.tabContentContainer}>
+          <JellyRadio
+            items={[
+              { value: 'categories', label: 'Category Breakdown', icon: <PieChart2Icon size={20} color={analyticsSection === 'categories' ? activeText : mutedText} /> },
+              { value: 'cashflow', label: 'Cash Flow', icon: <GraphUpIcon size={20} color={analyticsSection === 'cashflow' ? activeText : mutedText} /> },
+              { value: 'timeline', label: 'Timeline', icon: <ClockCircleIcon size={20} color={analyticsSection === 'timeline' ? activeText : mutedText} /> },
+            ]}
+            value={analyticsSection}
+            onChange={(value) => setAnalyticsSection(value as AnalyticsSection)}
+            variant="tile"
+            columns={3}
+            size="md"
+            radius={20}
+            gap={8}
+            chipColor={chipBg}
+            activeColor={activeBg}
+            textColor={mutedText}
+            activeTextColor={activeText}
+            presentation="chips"
+            style={styles.analyticsSections}
+          />
           <View style={styles.sectionTitleRow}>
             <Text style={[styles.sectionTitleText, { color: textColor }]}>
-              Expense Breakdown
+              {ANALYTICS_SECTION_TITLES[analyticsSection]}
             </Text>
             <AnimatedPressable
               nativeGlass
@@ -1048,19 +1079,13 @@ function MainAppContent({
             </AnimatedPressable>
           </View>
 
-          <DonutPieChart />
-
-          <View style={[styles.sectionTitleRow, { marginTop: 14 }]}>
-            <Text style={[styles.sectionTitleText, { color: textColor }]}>
-              Cash Flow Trajectory
-            </Text>
-          </View>
-
-          <SplineChart />
+          {analyticsSection === 'categories' ? <DonutPieChart />
+            : analyticsSection === 'cashflow' ? <SplineChart />
+            : <AnalyticsTimeline />}
         </View>
       </View>
     </ScrollView>
-  ), [chipBg, dynamicScrollContent, nativeTabs, textColor]);
+  ), [activeBg, activeText, analyticsSection, chipBg, dynamicScrollContent, mutedText, nativeTabs, textColor]);
 
   return (
     <SettingsAvatarTransitionProvider onOpen={() => setShowSettings(true)}>
@@ -1495,6 +1520,18 @@ const styles = StyleSheet.create({
   },
   groupedRow: {
     paddingVertical: 10,
+  },
+  ledgerDateHeading: {
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  ledgerDateHeadingSpaced: {
+    marginTop: 20,
+  },
+  analyticsSections: {
+    marginBottom: 20,
   },
   rowDivider: {
     height: 1,

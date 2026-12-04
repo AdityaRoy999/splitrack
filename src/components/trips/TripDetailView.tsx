@@ -1,5 +1,5 @@
 import { ACTION_COLORS } from '../../theme/actionColors';
-import { TransactionSwipeRow } from '../transactions/TransactionSwipeRow';
+import { TransactionSwipeGroup, TransactionSwipeRow } from '../transactions/TransactionSwipeRow';
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { AltArrowLeftIcon } from '@solar-icons/react-native/bold/alt-arrow-left';
@@ -217,7 +217,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
             </View>
           </GlassCard>
         ) : (
-          <GlassCard borderRadius={22} style={styles.activityCard}>
+          <GlassCard borderRadius={22} style={styles.activityCard}><TransactionSwipeGroup>
             {tripTransactions.map((tx, idx) => {
               const meta = getCategoryMeta(tx.category, tx.categoryIcon);
               const showDivider = idx < tripTransactions.length - 1;
@@ -235,7 +235,7 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
 
               return (
                 <React.Fragment key={tx.id}>
-                  <TransactionSwipeRow transaction={tx}><AnimatedPressable
+                  <TransactionSwipeRow transaction={tx} divider={showDivider} dividerInset={0} dividerColor={dividerColor} nextTransactionId={tripTransactions[idx + 1]?.id}><AnimatedPressable
                     scaleTo={0.985}
                     onPress={() => actions.open(tx)}
                     contentStyle={styles.txRow}
@@ -266,13 +266,10 @@ export const TripDetailView: React.FC<TripDetailViewProps> = ({
                       {formatAmount(tx.amount, true)}
                     </Text>
                   </AnimatedPressable></TransactionSwipeRow>
-                  {showDivider ? (
-                    <View style={[styles.divider, { backgroundColor: dividerColor }]} />
-                  ) : null}
                 </React.Fragment>
               );
             })}
-          </GlassCard>
+          </TransactionSwipeGroup></GlassCard>
         )}
       </View>
 
@@ -489,10 +486,6 @@ const styles = StyleSheet.create({
   payerText: {
     fontSize: 11,
     fontWeight: '500',
-  },
-  divider: {
-    height: 1,
-    width: '100%',
   },
 });
 

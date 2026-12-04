@@ -1,4 +1,4 @@
-import { TransactionSwipeRow } from '../transactions/TransactionSwipeRow';
+import { TransactionSwipeGroup, TransactionSwipeRow } from '../transactions/TransactionSwipeRow';
 import React from 'react';
 import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSplitTrack } from '../../store/SplitTrackStore';
@@ -48,7 +48,7 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
         </View>
 
         {/* List */}
-        <View style={styles.list}>
+        <View style={styles.list}><TransactionSwipeGroup>
           {transactions.slice(0, 5).map((tx, index, visibleList) => {
             const isIncome = tx.type === 'income' || (tx.type === 'settlement' && tx.amount > 0);
             const showDivider = index < visibleList.length - 1;
@@ -60,7 +60,7 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
 
             return (
               <React.Fragment key={tx.id}>
-                <TransactionSwipeRow transaction={tx}><AnimatedPressable
+                <TransactionSwipeRow transaction={tx} divider={showDivider} dividerInset={58} nextTransactionId={visibleList[index + 1]?.id}><AnimatedPressable
                   nativeGlass={false}
                   scaleTo={0.985}
                   onPress={() => actions.open(tx)}
@@ -102,22 +102,10 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = ({
                   </View>
                 </AnimatedPressable></TransactionSwipeRow>
 
-                {showDivider && (
-                  <View
-                    style={[
-                      styles.rowDivider,
-                      {
-                        backgroundColor: isDarkSheet
-                          ? 'rgba(255, 255, 255, 0.08)'
-                          : 'rgba(15, 23, 42, 0.07)',
-                      },
-                    ]}
-                  />
-                )}
               </React.Fragment>
             );
           })}
-        </View>
+        </TransactionSwipeGroup></View>
       </GlassCard>
     </View>
   );
@@ -163,11 +151,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 9,
-  },
-  rowDivider: {
-    height: 1,
-    marginLeft: 58,
-    marginVertical: 1,
   },
   leftCol: {
     flexDirection: 'row',

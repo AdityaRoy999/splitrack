@@ -35,6 +35,22 @@ interface InstructionItem {
 
 const INSTRUCTIONS: InstructionItem[] = [
   {
+    id: 'analytics-sections',
+    title: 'Three Views of Your Activity',
+    description:
+      'Choose Category Breakdown, Cash Flow, or Timeline above the chart. Timeline places daily spending dunes beside entries from the same dates.',
+    accent: '#F97316',
+    renderIcon: (color) => <GraphUpIcon size={18} color={color} />,
+  },
+  {
+    id: 'spending-timeline',
+    title: 'Read the Spending Timeline',
+    description:
+      'Choose a preset or open the calendar to select a start and end date, then apply the range. Tap a day to inspect its spending. The curve moves further right on higher-spending days; income and settlements do not increase it. Load older entries when more history is available.',
+    accent: '#F59E0B',
+    renderIcon: (color) => <CalendarDateIcon size={18} color={color} />,
+  },
+  {
     id: 'glide-line',
     title: 'Glide Over Cash Flow Chart',
     description:

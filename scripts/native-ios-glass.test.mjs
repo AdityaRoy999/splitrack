@@ -432,7 +432,7 @@ test('transaction hit areas stay transparent and retain card corners when closed
   const platform = { OS: 'ios' };
   let drag = 0;
   const Row = await component('src/components/transactions/TransactionSwipeRow.tsx', {
-    react: { ...React, useRef: initial => ({ current: initial }), useCallback: callback => callback, useEffect() {} },
+    react: { ...React, useRef: initial => ({ current: initial }), useCallback: callback => callback, useContext: () => null, useEffect() {} },
     'react-native': { ...nativeViews, Platform: platform },
     '../common/GlassTouchable': { GlassPressable: 'GlassPressable' },
     '../../theme/actionColors': { ACTION_COLORS: { danger: '#A92F3A' } },
@@ -441,8 +441,8 @@ test('transaction hit areas stay transparent and retain card corners when closed
     './TransactionActions': { useTransactionActions: () => ({ canManage: () => true }) },
     'react-native-gesture-handler/ReanimatedSwipeable': { default: 'Swipeable' },
     'react-native-reanimated': { default: { View: 'AnimatedView' }, ReduceMotion: {}, Extrapolation: { CLAMP: 'clamp' },
-      useSharedValue: () => ({ get: () => drag, set() {} }), useAnimatedStyle: callback => callback(),
-      interpolate: value => Math.max(0, Math.min(1, value / 0.35)), interpolateColor: (_value, _range, colors) => colors[1] },
+      useSharedValue: initial => ({ get: () => typeof initial === 'number' ? drag : { width: 320, height: 64 }, set() {} }), useAnimatedStyle: callback => callback(),
+      interpolate: (value, range) => Math.max(0, Math.min(1, value / range[1])), interpolateColor: (_value, _range, colors) => colors[1] },
     '@solar-icons/react-native/bold/pen-2': { Pen2Icon: 'Pen2Icon' },
     '@solar-icons/react-native/bold/trash-bin-trash': { TrashBinTrashIcon: 'TrashBinTrashIcon' },
   }, 'TransactionSwipeRow');
@@ -454,9 +454,69 @@ test('transaction hit areas stay transparent and retain card corners when closed
     assert.equal(container.backgroundColor, 'transparent');
     assert.equal(container.borderRadius, 22); assert.equal(hitArea.borderRadius, 22);
     assert.equal(hitArea.overflow, 'hidden');
-    if (!translation || os === 'ios' && glass) assert.equal(hitArea.backgroundColor, 'transparent', 'closed rows and every Glass swipe must not paint a rectangle behind the card');
-    else assert.equal(hitArea.backgroundColor, dark ? '#29292E' : '#E5E5EA', 'revealed Matte actions keep their existing color');
+    assert.equal(hitArea.backgroundColor, 'transparent', 'the hit area never paints a second card');
+    const surface = nativeViews.StyleSheet.flatten(all(tree, node => node.props.testID === 'transaction-divider-surface-test')[0].props.style);
+    assert.equal(surface.opacity, translation ? Math.min(1, Math.abs(translation) / 0.38) : 0, 'a standalone row has no painted line until it is swiped');
+    assert.equal(surface.borderRadius, 22);
   }
+});
+
+test('the same separator plane expands into the active row and its adjacent line diffuses, then restores', async () => {
+  let drag = 0, nextDrag = 0, canManage = true;
+  const mode = { themeMode: 'dark', isLiquidGlassEnabled: true, transactionActionStyle: 'swipe' };
+  const group = { get: () => ({ next: nextDrag }) };
+  const Row = await component('src/components/transactions/TransactionSwipeRow.tsx', {
+    react: { ...React, useRef: initial => ({ current: initial }), useCallback: callback => callback, useContext: () => group, useEffect() {} },
+    'react-native': { ...nativeViews, Platform: { OS: 'ios' } },
+    '../common/GlassTouchable': { GlassPressable: 'GlassPressable' },
+    '../../theme/actionColors': { ACTION_COLORS: { danger: '#A92F3A' } },
+    '../../theme/LiquidGlassContext': { useLiquidGlass: () => mode },
+    '../../constants/buttonSizes': { COMPACT_BUTTON_HEIGHT: 36, COMPACT_BUTTON_HIT_SLOP: {} },
+    './TransactionActions': { useTransactionActions: () => ({ canManage: () => canManage }) },
+    'react-native-gesture-handler/ReanimatedSwipeable': { default: 'Swipeable' },
+    'react-native-reanimated': { default: { View: 'AnimatedView' }, ReduceMotion: {}, Extrapolation: { CLAMP: 'clamp' },
+      useSharedValue: initial => ({ get: () => typeof initial === 'number' ? drag : { width: 320, height: 64 }, set() {} }),
+      useAnimatedStyle: callback => callback(), interpolate: (value, range) => Math.max(0, Math.min(1, value / range[1])),
+      interpolateColor: (_value, _range, colors) => colors[1] },
+    '@solar-icons/react-native/bold/pen-2': { Pen2Icon: 'Pen2Icon' },
+    '@solar-icons/react-native/bold/trash-bin-trash': { TrashBinTrashIcon: 'TrashBinTrashIcon' },
+  }, 'TransactionSwipeRow');
+  const surface = () => {
+    const tree = Row({ transaction: { id: 'row', title: 'Dinner' }, children: 'row', divider: true, dividerInset: 48, nextTransactionId: 'next' });
+    const planes = all(tree, node => node.props.testID === 'transaction-divider-surface-row');
+    assert.equal(planes.length, 1, 'one plane supplies both line and revealed surface');
+    return nativeViews.StyleSheet.flatten(planes[0].props.style);
+  };
+  const closed = surface();
+  assert.equal(closed.opacity, 1);
+  assert.equal(closed.transform[3].scaleY * 64, 1, 'the resting surface is a one-pixel separator');
+  for (const direction of [-1, 1]) {
+    drag = direction * 0.19;
+    const merging = surface();
+    assert.ok(merging.transform[3].scaleY > closed.transform[3].scaleY && merging.transform[3].scaleY < 1, 'line continuously expands through intermediate shapes');
+    assert.ok(merging.transform[1].translateY < closed.transform[1].translateY, 'line rises into the row');
+    drag = direction;
+    const open = surface();
+    assert.equal(open.transform[3].scaleY, 1);
+    assert.equal(open.transform[2].scaleX, 1);
+    assert.equal(open.transform[1].translateY, 0);
+    assert.equal(open.backgroundColor, 'rgba(255, 255, 255, 0.10)', 'Glass retains a soft single surface');
+    drag = 0; nextDrag = direction * 0.19;
+    const neighboring = surface();
+    assert.ok(neighboring.opacity > 0 && neighboring.opacity < 1, 'both boundaries respond before the neighboring row is fully open');
+    assert.ok(neighboring.transform[3].scaleY > closed.transform[3].scaleY, 'the adjacent boundary softens while merging');
+    nextDrag = direction;
+    assert.equal(surface().opacity, 0, 'no stationary separator remains above the swiped row');
+    nextDrag = 0;
+    assert.deepEqual(surface(), closed, 'closing restores the original line exactly');
+  }
+  canManage = false; nextDrag = -1;
+  assert.equal(surface().opacity, 0, 'read-only rows also dissolve the boundary above an editable neighbor');
+  canManage = true; nextDrag = 0; mode.transactionActionStyle = 'buttons';
+  const buttons = Row({ transaction: { id: 'row', title: 'Dinner' }, children: 'row', divider: true, dividerInset: 48 });
+  assert.equal(all(buttons, node => node.type === 'Swipeable').length, 0);
+  assert.equal(all(buttons, node => node.props.testID === 'transaction-divider-surface-row').length, 0, 'button mode keeps a plain stationary separator');
+  assert.equal(all(buttons, node => node.type === 'GlassPressable').length, 2, 'inline editing remains available');
 });
 
 test('balance and payment cards keep their Aurora backdrop in Liquid Glass mode', async () => {

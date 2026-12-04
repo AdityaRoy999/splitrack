@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CloseCircleIcon } from '@solar-icons/react-native/bold/close-circle';
 import { AltArrowLeftIcon } from '@solar-icons/react-native/bold/alt-arrow-left';
 import { AltArrowRightIcon } from '@solar-icons/react-native/bold/alt-arrow-right';
@@ -31,6 +34,11 @@ interface CalendarDatePickerModalProps {
   markedDates?: string[];
   allowClear?: boolean;
   title?: string;
+  rangeSelection?: {
+    startDate: string;
+    endDate: string;
+    onApply: (range: { startDate: string; endDate: string }) => void;
+  };
 }
 
 const MONTH_NAMES = [
@@ -102,18 +110,30 @@ const toISODate = (year: number, monthIndex: number, day: number): string => {
 };
 
 export const CalendarDatePickerModal: React.FC<CalendarDatePickerModalProps> = (props) => {
+  // Native sheets retain their last open tree during dismissal. A new range
+  // session must remount that tree so cancelled draft dates never reappear.
+  const [session, setSession] = useState({ visible: props.visible, key: 0 });
+  if (session.visible !== props.visible) {
+    setSession({ visible: props.visible, key: session.key + (props.visible ? 1 : 0) });
+  }
   return (
     <SheetModal visible={props.visible} statusBarTranslucent presentationStyle="overFullScreen" onRequestClose={props.onClose}>
-      {props.visible ? <CalendarPresentation {...props} /> : null}
+      {props.visible ? <CalendarPresentation key={props.rangeSelection ? session.key : undefined} {...props} /> : null}
     </SheetModal>
   );
 };
 
 function CalendarPresentation(props: CalendarDatePickerModalProps) {
-  const { selectedDate } = props;
+  const { selectedDate, rangeSelection } = props;
   const { progress: cardAnim, close: onClose } = usePopupMotion();
   const { themeMode } = useLiquidGlass();
   const isDark = themeMode === 'dark';
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const topGutter = Math.max(16, insets.top);
+  const bottomGutter = Math.max(16, insets.bottom);
+  const rangeMaxHeight = Math.max(1, windowHeight - topGutter - bottomGutter);
+  const body = <CalendarDialogBody key={rangeSelection ? `${rangeSelection.startDate}-${rangeSelection.endDate}` : selectedDate || 'today'} {...props} onClose={onClose} />;
 
   const cardScale = cardAnim.interpolate({
     inputRange: [0, 1],
@@ -122,18 +142,22 @@ function CalendarPresentation(props: CalendarDatePickerModalProps) {
   });
 
   return (
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, rangeSelection && { paddingTop: topGutter, paddingBottom: bottomGutter }]}>
         <ModalBackdrop label="Close calendar backdrop" onClose={onClose} shadeColor={isDark ? 'rgba(6, 7, 11, 0.44)' : 'rgba(15, 23, 42, 0.24)'} />
 
         <Animated.View
           style={[
             styles.modalWrap,
+            rangeSelection && { maxHeight: rangeMaxHeight },
             {
               transform: [{ scale: cardScale }, { translateY: cardAnim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) }],
             },
           ]}
         >
-          <CalendarDialogBody key={selectedDate || 'today'} {...props} onClose={onClose} />
+          {rangeSelection ? <ScrollView style={[styles.rangeScroll, { maxHeight: rangeMaxHeight }]}
+            keyboardShouldPersistTaps="handled" bounces={false}>
+            {body}
+          </ScrollView> : body}
         </Animated.View>
       </View>
   );
@@ -146,12 +170,17 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
   markedDates = [],
   allowClear = true,
   title = 'Select Date',
+  rangeSelection,
 }) => {
   const { themeMode, isLiquidGlassEnabled } = useLiquidGlass();
   const isDark = themeMode === 'dark';
-  const useNativeAppleCalendar = Platform.OS === 'ios' && isLiquidGlassEnabled;
+  const nativeGlass = Platform.OS === 'ios' && isLiquidGlassEnabled;
+  const useNativeAppleCalendar = nativeGlass && !rangeSelection;
 
-  const initialYM = parseYearMonth(selectedDate || getTodayLocalISO());
+  const initialYM = parseYearMonth(rangeSelection?.startDate || selectedDate || getTodayLocalISO());
+  const [draftStart, setDraftStart] = useState(rangeSelection?.startDate || getTodayLocalISO());
+  const [draftEnd, setDraftEnd] = useState(rangeSelection?.endDate || getTodayLocalISO());
+  const [rangeTarget, setRangeTarget] = useState<'start' | 'end'>('start');
   const [viewYear, setViewYear] = useState<number>(initialYM.year);
   const [viewMonth, setViewMonth] = useState<number>(initialYM.month);
   const [pickerMode, setPickerMode] = useState<'days' | 'months' | 'years'>('days');
@@ -171,7 +200,7 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
     }, 260);
   };
 
-  const cardBg = useNativeAppleCalendar ? 'transparent' : isDark ? '#111114' : '#FFFFFF';
+  const cardBg = nativeGlass ? 'transparent' : isDark ? '#111114' : '#FFFFFF';
   const surfaceBg = isDark ? '#1B1B20' : '#F2F3F7';
   const textColor = isDark ? '#F4F4F5' : '#09090B';
   const mutedText = isDark ? '#8E8E93' : '#71717A';
@@ -258,7 +287,26 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
 
   const handlePickDay = (iso: string) => {
     triggerSelection();
+    if (rangeSelection) {
+      if (rangeTarget === 'start') {
+        setDraftStart(iso);
+        if (iso > draftEnd) setDraftEnd(iso);
+        setRangeTarget('end');
+      } else {
+        setDraftStart(iso < draftStart ? iso : draftStart);
+        setDraftEnd(iso < draftStart ? draftStart : iso);
+        setRangeTarget('start');
+      }
+      return;
+    }
     onSelectDate(iso);
+    onClose();
+  };
+
+  const handleApplyRange = () => {
+    if (!rangeSelection) return;
+    triggerSelection();
+    rangeSelection.onApply({ startDate: draftStart, endDate: draftEnd });
     onClose();
   };
 
@@ -316,14 +364,14 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
     <View style={[styles.card, { backgroundColor: cardBg }]}>
         {/* Header */}
           <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
+            <View style={[styles.titleWrap, rangeSelection && styles.rangeTitleWrap]}>
               <View style={[styles.iconBadge, { backgroundColor: surfaceBg }]}>
                 <CalendarDateIcon size={18} color={textColor} />
               </View>
-              <View>
+              <View style={rangeSelection ? styles.rangeTitleText : undefined}>
                 <Text style={[styles.titleText, { color: textColor }]}>{title}</Text>
-                <Text style={[styles.subtitleText, { color: mutedText }]}>
-                  {selectedDate ? formatDisplayDate(selectedDate, true) : 'Showing all recorded dates'}
+                <Text accessibilityLiveRegion={rangeSelection ? 'polite' : undefined} style={[styles.subtitleText, { color: mutedText }]}>
+                  {rangeSelection ? rangeTarget === 'start' ? 'Tap a start date, then an end date' : 'Tap an end date to complete the range' : selectedDate ? formatDisplayDate(selectedDate, true) : 'Showing all recorded dates'}
                 </Text>
               </View>
             </View>
@@ -477,25 +525,30 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
               {/* Calendar Grid */}
               <View style={styles.grid}>
                 {weeks.map((week, wIdx) => (
-                  <View key={wIdx} style={styles.weekRow}>
+                  <View key={wIdx} style={[styles.weekRow, rangeSelection && styles.rangeWeekRow]}>
                     {week.map((cell, cIdx) => {
                       if (!cell) {
-                        return <View key={`empty-${wIdx}-${cIdx}`} style={styles.dayCellSpacer} />;
+                        return <View key={`empty-${wIdx}-${cIdx}`} style={[styles.dayCellSpacer, rangeSelection && styles.rangeDayCell]} />;
                       }
 
-                      const isSelected = selectedDate === cell.iso;
+                      const isRangeStart = Boolean(rangeSelection && draftStart === cell.iso);
+                      const isRangeEnd = Boolean(rangeSelection && draftEnd === cell.iso);
+                      const isInRange = Boolean(rangeSelection && cell.iso >= draftStart && cell.iso <= draftEnd);
+                      const isSelected = rangeSelection ? isRangeStart || isRangeEnd : selectedDate === cell.iso;
                       const isToday = todayISO === cell.iso;
                       const hasEntry = markedSet.has(cell.iso);
 
-                      return (
+                      const dayButton = (
                         <AnimatedPressable
                           key={cell.iso}
                           scaleTo={0.9}
                           onPress={() => handlePickDay(cell.iso)}
-                          accessibilityLabel={`Select ${cell.iso}`}
-                          style={styles.dayCellOuter}
+                          accessibilityLabel={`Select ${cell.iso}${rangeSelection ? ` as ${rangeTarget} date` : ''}`}
+                          accessibilityState={rangeSelection ? { selected: isInRange } : undefined}
+                          style={[styles.dayCellOuter, rangeSelection && styles.rangeDayTarget]}
                           contentStyle={[
                             styles.dayCellPill,
+                            rangeSelection && styles.rangeDayPill,
                             {
                               backgroundColor: isSelected
                                 ? activeBg
@@ -508,6 +561,7 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
                           <Text
                             style={[
                               styles.dayText,
+                              rangeSelection && styles.rangeDayText,
                               {
                                 color: isSelected
                                   ? activeText
@@ -524,6 +578,7 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
                           <View
                             style={[
                               styles.entryDot,
+                              rangeSelection && styles.rangeEntryDot,
                               {
                                 backgroundColor: hasEntry
                                   ? isSelected
@@ -535,6 +590,18 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
                           />
                         </AnimatedPressable>
                       );
+                      return rangeSelection ? <View key={cell.iso} style={styles.rangeDayCell}>
+                        {isInRange ? <View pointerEvents="none" style={[styles.rangeBand, {
+                          backgroundColor: surfaceBg,
+                          left: isRangeStart ? '50%' : 0,
+                          right: isRangeEnd ? '50%' : 0,
+                          borderTopLeftRadius: !week[cIdx - 1] ? 20 : 0,
+                          borderBottomLeftRadius: !week[cIdx - 1] ? 20 : 0,
+                          borderTopRightRadius: !week[cIdx + 1] ? 20 : 0,
+                          borderBottomRightRadius: !week[cIdx + 1] ? 20 : 0,
+                        }]} /> : null}
+                        {dayButton}
+                      </View> : dayButton;
                     })}
                   </View>
                 ))}
@@ -545,7 +612,16 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
           <View style={[styles.hairline, { backgroundColor: dividerColor }]} />
 
           {/* Quick Actions Footer */}
-          <View style={styles.footerRow}>
+          {rangeSelection ? <View style={styles.footerRow}>
+            <AnimatedPressable scaleTo={0.96} onPress={onClose} accessibilityLabel="Cancel date range"
+              contentStyle={[styles.footerPill, styles.rangeFooterPill, { backgroundColor: surfaceBg }]}>
+              <Text style={[styles.footerPillText, { color: textColor }]}>Cancel</Text>
+            </AnimatedPressable>
+            <AnimatedPressable scaleTo={0.96} onPress={handleApplyRange} accessibilityLabel="Apply date range"
+              contentStyle={[styles.footerPill, styles.rangeFooterPill, { backgroundColor: activeBg }]}>
+              <Text style={[styles.footerPillText, { color: activeText }]}>Apply range</Text>
+            </AnimatedPressable>
+          </View> : <View style={styles.footerRow}>
             <AnimatedPressable
               scaleTo={0.94}
               onPress={handleToday}
@@ -565,7 +641,7 @@ const CalendarDialogBody: React.FC<CalendarDatePickerModalProps> = ({
                 <Text style={[styles.footerPillText, { color: activeText }]}>All Dates</Text>
               </AnimatedPressable>
             )}
-          </View>
+          </View>}
     </View>
   );
 };
@@ -609,6 +685,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  rangeTitleWrap: { flex: 1 },
+  rangeScroll: { width: '100%', borderRadius: 26, flexGrow: 0 },
+  rangeTitleText: { flex: 1, minWidth: 0 },
+  rangeWeekRow: { gap: 0 },
+  rangeDayCell: { flex: 1, minWidth: 0, height: 44, alignItems: 'center', justifyContent: 'center' },
+  rangeDayTarget: { width: '100%', height: 44 },
+  rangeDayPill: { width: 40, height: 40, borderRadius: 20, alignSelf: 'center' },
+  rangeDayText: { lineHeight: 20, textAlign: 'center', includeFontPadding: false },
+  rangeEntryDot: { position: 'absolute', bottom: 5, marginTop: 0 },
+  rangeBand: { position: 'absolute', top: 2, bottom: 2 },
+  rangeFooterPill: { minHeight: 44, height: undefined },
   iconBadge: {
     width: 36,
     height: 36,
